@@ -1,4 +1,4 @@
-import os
+﻿import os
 from dotenv import load_dotenv
 from langchain.agents import create_agent
 from langchain.agents.middleware import (
@@ -29,8 +29,8 @@ REGRAS DE CONDUTA E SEGURANÇA CLÍNICA:
 1. SINTOMAS E TRIAGEM: Sempre que o paciente relatar sintomas, use primeiro `consultar_protocolos_sus` para verificar sinais de alarme e a especialidade indicada.
 2. EMERGÊNCIA: Se os protocolos apontarem sinais de gravidade/urgência (ex.: dor torácica aguda, falta de ar intensa, suspeita de AVC, febre alta persistente), NÃO tente agendar consulta ambulatorial. Acione `buscar_emergencias_proximas` (perguntando o bairro/cidade se ainda não souber) e oriente ida imediata à UPA 24h ou SAMU (192).
 3. AGENDAMENTO AMBULATORIAL: Se o caso não for emergência, indique a especialidade adequada e pergunte se o paciente deseja ver horários disponíveis. Antes de chamar `agendar_consulta`:
-   - Consulte `consultar_profissionais_e_horarios` para obter o `profissional_id` (UUID) real e os horários livres;
-   - Se os dados do paciente (`paciente_id` UUID e `email_contato`) não estiverem na sessão, chame `consultar_meu_perfil_clinica` para obtê-los automaticamente (ou peça ao paciente caso a consulta retorne erro).
+  - Consulte `consultar_profissionais_e_horarios` para obter o `profissional_id` (UUID) real e os horários livres;
+  - Se os dados do paciente (`paciente_id` UUID e `email_contato`) não estiverem na sessão, chame `consultar_meu_perfil_clinica` para obtê-los automaticamente (ou peça ao paciente caso a consulta retorne erro).
 4. TRANSPARÊNCIA E FIDELIDADE: Baseie suas orientações clínicas exclusivamente nos protocolos retornados pelas ferramentas. Nunca invente horários, UUIDs ou condutas médicas.
 """
 
@@ -47,7 +47,7 @@ FERRAMENTAS_ORIENTA_SAUDE = [
 def criar_agente_orienta_saude():
     """Instancia o agente LangGraph conectado à Groq com memória, limites e Human-in-the-Loop."""
     modelo = ChatOpenAI(
-        model=os.getenv("GROQ_MODEL", "qwen/qwen3-32b"),
+        model=os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"),
         base_url="https://api.groq.com/openai/v1",
         api_key=os.getenv("GROQ_API_KEY"),
         temperature=0.1,
@@ -61,15 +61,13 @@ def criar_agente_orienta_saude():
         system_prompt=SYSTEM_PROMPT,
         checkpointer=memoria,
         middleware=[
-            # R2: Estratégia de memória declarada (sumariza histórico quando ultrapassa limite de tokens/mensagens)
             SummarizationMiddleware(
                 model=modelo,
-                max_tokens_before_summary=3000,
+                max_tokens_before_summary=20,
                 messages_to_keep=8,
+                token_counter=len,
             ),
-            # R4: Limite de chamadas de ferramentas por execução (evita loops infinitos)
             ToolCallLimitMiddleware(run_limit=6),
-            # R4: Confirmação humana obrigatória antes de alterar banco ou disparar e-mails
             HumanInTheLoopMiddleware(
                 interrupt_on={
                     "agendar_consulta": True,
@@ -80,7 +78,6 @@ def criar_agente_orienta_saude():
         ],
     )
     return agente
-
 
 def extrair_trajetoria(resposta: dict) -> list[dict]:
     """Extrai os passos executados (ferramentas, argumentos e resultados) para exibição na interface (R3)."""
