@@ -1,4 +1,5 @@
-﻿import os
+from datetime import datetime, timedelta
+import os
 import smtplib
 from contextvars import ContextVar
 from email.message import EmailMessage
@@ -9,6 +10,7 @@ from pydantic import BaseModel, Field
 from src.rag_engine import buscar_contexto, traduzir_queixa_para_termos_clinicos
 
 CLINICA_API_URL = os.getenv("CLINICA_API_URL", "http://localhost:8000").rstrip("/")
+PROFISSIONAIS_API_URL = os.getenv("PROFISSIONAIS_API_URL", "http://localhost:8006").rstrip("/")
 token_sessao_atual: ContextVar[str] = ContextVar("token_sessao_atual", default="")
 
 def _headers_clinica() -> dict:
@@ -70,17 +72,108 @@ class ProfissionaisDisponibilidadeInput(BaseModel):
 
 @tool(args_schema=ProfissionaisDisponibilidadeInput)
 def consultar_profissionais_e_horarios(especialidade: Optional[str] = None, data: Optional[str] = None) -> str:
-    """Consulta profissionais (GET /profissionais) e horários livres (/disponibilidades/busca)."""
+    """Consulta profissionais ativos (ms-profissionais:8006) e calcula próximas datas/horários livres a partir de agora."""
+    dias_map = {
+        "SEGUNDA": (0, "segunda-feira"),
+        "TERCA": (1, "terça-feira"),
+        "QUARTA": (2, "quarta-feira"),
+        "QUINTA": (3, "quinta-feira"),
+        "SEXTA": (4, "sexta-feira"),
+        "SABADO": (5, "sábado"),
+        "DOMINGO": (6, "domingo"),
+    }
+    agora = datetime.now()
+    hoje_str = agora.strftime("%Y-%m-%d")
+
     try:
-        p_prof = {"especialidade": especialidade} if especialidade else {}
-        r_prof = requests.get(f"{CLINICA_API_URL}/profissionais", params=p_prof, headers=_headers_clinica(), timeout=5)
+        r_prof = requests.get(f"{PROFISSIONAIS_API_URL}/profissionais", params={"ativo": "true"}, headers=_headers_clinica(), timeout=5)
         r_prof.raise_for_status()
-        p_disp = {k: v for k, v in [("especialidade", especialidade), ("data", data)] if v}
-        r_disp = requests.get(f"{CLINICA_API_URL}/disponibilidades/busca", params=p_disp, headers=_headers_clinica(), timeout=5)
-        disp = r_disp.json() if r_disp.ok else "Grade indisponível."
-        return f"Profissionais: {r_prof.json()}\nDisponibilidades: {disp}"
+        todos_profs = r_prof.json() or []
+
+        if especialidade:
+            termo = especialidade.strip().lower()
+            profs_filtrados = [
+                p for p in todos_profs
+                if any(termo in str(e.get("nome", "")).lower() for e in (p.get("especialidades") or []))
+            ]
+        else:
+            profs_filtrados = todos_profs
+
+        if not profs_filtrados:
+            esps_disponiveis = sorted({
+                e.get("nome") for p in todos_profs for e in (p.get("especialidades") or []) if e.get("nome")
+            })
+            return f"Data atual: {hoje_str}. Nenhum profissional ativo encontrado para '{especialidade}'. Especialidades disponíveis: {', '.join(esps_disponiveis)}."
+
+        resultado = []
+        for p in profs_filtrados:
+            pid = p.get("id")
+            r_disp = requests.get(f"{PROFISSIONAIS_API_URL}/profissionais/{pid}/disponibilidades", headers=_headers_clinica(), timeout=5)
+            disps = r_disp.json() if r_disp.ok else []
+
+            r_ocup = requests.get(f"{CLINICA_API_URL}/agendamentos/profissionais/{pid}/ocupados", headers=_headers_clinica(), timeout=5)
+            ocupados_raw = r_ocup.json() if r_ocup.ok else []
+            ocupados_iso = {str(item.get("data_hora", ""))[:16] for item in ocupados_raw if isinstance(item, dict)}
+
+            opcoes_futuras = []
+            for d in disps:
+                if d.get("ativo") is False:
+                    continue
+                hora_ini = str(d.get("hora_inicio", "08:00"))[:5]
+                hora_fim = str(d.get("hora_fim", "12:00"))[:5]
+                duracao = int(d.get("duracao_minutos") or 30)
+                data_esp = d.get("data_especifica")
+                dia_sem = str(d.get("dia_semana", "")).upper()
+
+                datas_candidatas = []
+                if data_esp:
+                    data_esp_str = str(data_esp)[:10]
+                    if data_esp_str >= hoje_str:
+                        datas_candidatas.append(data_esp_str)
+                elif dia_sem in dias_map:
+                    alvo_wd, _ = dias_map[dia_sem]
+                    diff = (alvo_wd - agora.weekday() + 7) % 7
+                    for semana in range(2):
+                        dt_cand = agora.date() + timedelta(days=diff + semana * 7)
+                        datas_candidatas.append(dt_cand.strftime("%Y-%m-%d"))
+
+                for dt_str in datas_candidatas:
+                    if data and dt_str != data:
+                        continue
+                    try:
+                        t_atual = datetime.strptime(f"{dt_str} {hora_ini}", "%Y-%m-%d %H:%M")
+                        t_limite = datetime.strptime(f"{dt_str} {hora_fim}", "%Y-%m-%d %H:%M")
+                    except ValueError:
+                        continue
+                    while t_atual + timedelta(minutes=duracao) <= t_limite:
+                        if t_atual > agora + timedelta(minutes=15):
+                            slot_iso = t_atual.strftime("%Y-%m-%dT%H:%M")
+                            if slot_iso not in ocupados_iso:
+                                wd_nome = list(dias_map.values())[t_atual.weekday()][1]
+                                opcoes_futuras.append({
+                                    "data_br": t_atual.strftime("%d/%m/%Y"),
+                                    "dia_semana": wd_nome,
+                                    "hora": t_atual.strftime("%H:%M"),
+                                    "data_hora_iso": t_atual.strftime("%Y-%m-%dT%H:%M:%S"),
+                                    "duracao_minutos": duracao,
+                                })
+                        t_atual += timedelta(minutes=duracao)
+                        if len(opcoes_futuras) >= 6:
+                            break
+                if len(opcoes_futuras) >= 6:
+                    break
+
+            resultado.append({
+                "profissional_id": pid,
+                "nome": p.get("nome"),
+                "especialidades": [e.get("nome") for e in (p.get("especialidades") or [])],
+                "proximos_horarios_livres": opcoes_futuras[:6],
+            })
+
+        return f"Data/hora atual do sistema: {agora.strftime('%d/%m/%Y %H:%M')}. Profissionais e próximos horários livres: {resultado}"
     except Exception as e:
         return f"Erro ao consultar profissionais/horários: {e}"
+
 
 class AgendarConsultaInput(BaseModel):
     paciente_id: str = Field(description="UUID do paciente.")

@@ -32,6 +32,7 @@ REGRAS DE CONDUTA E SEGURANÇA CLÍNICA:
   - Consulte `consultar_profissionais_e_horarios` para obter o `profissional_id` (UUID) real e os horários livres;
   - Se os dados do paciente (`paciente_id` UUID e `email_contato`) não estiverem na sessão, chame `consultar_meu_perfil_clinica` para obtê-los automaticamente (ou peça ao paciente caso a consulta retorne erro).
 4. TRANSPARÊNCIA E FIDELIDADE: Chame `consultar_protocolos_sus` no máximo 1 ou 2 vezes por dúvida. Se a base do SUS não retornar protocolo específico para o sintoma, NÃO repita chamadas em loop: oriente o paciente com acolhimento clínico seguro, indique a especialidade mais adequada da clínica (ex.: Otorrinolaringologia, Clínica Geral, Fonoaudiologia, Cardiologia) e pergunte se deseja ver horários disponíveis. Nunca invente horários, UUIDs ou condutas médicas.
+5. FORMATAÇÃO NO CHAT: Nunca use tabelas Markdown (|...|), pois o chat é estreito. Apresente horários em lista numerada curta (ex.: "1. Segunda-feira, 07/12/2026 às 09:00"). Nunca sugira datas anteriores à data atual do sistema.
 """
 
 FERRAMENTAS_ORIENTA_SAUDE = [
