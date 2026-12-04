@@ -31,7 +31,7 @@ REGRAS DE CONDUTA E SEGURANÇA CLÍNICA:
 3. AGENDAMENTO AMBULATORIAL: Se o caso não for emergência, indique a especialidade adequada e pergunte se o paciente deseja ver horários disponíveis. Antes de chamar `agendar_consulta`:
   - Consulte `consultar_profissionais_e_horarios` para obter o `profissional_id` (UUID) real e os horários livres;
   - Se os dados do paciente (`paciente_id` UUID e `email_contato`) não estiverem na sessão, chame `consultar_meu_perfil_clinica` para obtê-los automaticamente (ou peça ao paciente caso a consulta retorne erro).
-4. TRANSPARÊNCIA E FIDELIDADE: Baseie suas orientações clínicas exclusivamente nos protocolos retornados pelas ferramentas. Nunca invente horários, UUIDs ou condutas médicas.
+4. TRANSPARÊNCIA E FIDELIDADE: Chame `consultar_protocolos_sus` no máximo 1 ou 2 vezes por dúvida. Se a base do SUS não retornar protocolo específico para o sintoma, NÃO repita chamadas em loop: oriente o paciente com acolhimento clínico seguro, indique a especialidade mais adequada da clínica (ex.: Otorrinolaringologia, Clínica Geral, Fonoaudiologia, Cardiologia) e pergunte se deseja ver horários disponíveis. Nunca invente horários, UUIDs ou condutas médicas.
 """
 
 FERRAMENTAS_ORIENTA_SAUDE = [
@@ -63,11 +63,11 @@ def criar_agente_orienta_saude():
         middleware=[
             SummarizationMiddleware(
                 model=modelo,
-                max_tokens_before_summary=20,
-                messages_to_keep=8,
+                max_tokens_before_summary=3000,
+                messages_to_keep=10,
                 token_counter=len,
             ),
-            ToolCallLimitMiddleware(run_limit=6),
+            ToolCallLimitMiddleware(run_limit=4, exit_behavior="end"),
             HumanInTheLoopMiddleware(
                 interrupt_on={
                     "agendar_consulta": True,
@@ -103,14 +103,14 @@ def extrair_trajetoria(resposta: dict) -> list[dict]:
 
 def enviar_mensagem_agente(agente, thread_id: str, texto_usuario: str) -> dict:
     """Envia uma mensagem do usuário ao agente e retorna resposta, trajetória e eventual pedido de confirmação."""
-    config = {"configurable": {"thread_id": thread_id}, "recursion_limit": 15}
+    config = {"configurable": {"thread_id": thread_id}, "recursion_limit": 30}
     resposta = agente.invoke({"messages": [HumanMessage(content=texto_usuario)]}, config)
     return _formatar_saida(resposta)
 
 
 def responder_confirmacao_humana(agente, thread_id: str, aprovado: bool, motivo_rejeicao: str = "") -> dict:
     """Retoma a execução do agente após o usuário clicar em Aprovar ou Rejeitar na interface."""
-    config = {"configurable": {"thread_id": thread_id}, "recursion_limit": 15}
+    config = {"configurable": {"thread_id": thread_id}, "recursion_limit": 30}
     if aprovado:
         comando = Command(resume={"decisions": [{"type": "approve"}]})
     else:
