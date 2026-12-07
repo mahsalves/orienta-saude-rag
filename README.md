@@ -328,17 +328,17 @@ Os testes são exploratórios e não substituem uma avaliação clínica formal 
 - Não devem ser inseridos dados pessoais identificáveis ou informações reais de pacientes durante as demonstrações.
 - Em caso de sinais de emergência, o usuário deve procurar atendimento imediatamente ou ligar para o SAMU (192).
 
-## Possíveis melhorias futuras
+## Unidade 2: Arquitetura Agêntica & Integração com a Clínica Web 3
 
-- Ampliar e revisar a coleção de documentos oficiais.
-- Desenvolver uma suíte de testes com perguntas e critérios de avaliação documentados.
-- Avaliar a relevância dos trechos recuperados e a fidelidade das respostas às fontes.
-- Melhorar o tratamento de perguntas sem contexto suficiente na base.
-- Registrar sistematicamente os resultados dos cenários de teste.
-- Adicionar capturas de tela da interface e exemplos de uso.
-- Manter o arquivo `requirements.txt` atualizado com as dependências efetivamente utilizadas.
-- Avaliar a aplicação com profissionais qualificados antes de qualquer uso além do contexto acadêmico.
+Na 2ª Unidade, o **OrientaSaúde** evoluiu de um pipeline RAG estático para um **agente autônomo** integrado aos microsserviços da clínica:
 
-## Licença
+* **Ferramentas (`src/tools_clinica.py`):** Consulta aos protocolos do SUS (`ChromaDB`), encaminhamento de urgência/emergência (UPAs/SAMU), consulta de perfil autenticado (`/auth/me`), busca de profissionais/horários livres e gestão de agendamentos (criar, remarcar, cancelar e enviar lembretes via SMTP).
+* **Controle e Segurança (`src/agente.py`):** Memória conversacional (`MemorySaver`), sumarização automática de histórico (`SummarizationMiddleware`), limite de chamadas de ferramentas (`ToolCallLimitMiddleware`) e confirmação humana obrigatória antes de ações com efeito (`HumanInTheLoopMiddleware`).
+* **API REST (`src/api_agente.py`):** Exposição via FastAPI na porta `8010` (`/chat` e `/chat/confirmar`), consumida diretamente pelo componente React `ChatOrientaSaude` na interface da clínica (`localhost:5173`).
 
-A licença do projeto deve ser definida pela equipe caso o repositório seja distribuído publicamente.
+### Como executar a versão agêntica
+
+1. Suba o backend e o frontend da clínica (`localhost:8000` e `localhost:5173`).
+2. Com o `.venv` ativado na raiz deste repositório, inicie a API do agente:
+   ```bash
+   uvicorn src.api_agente:app --port 8010
