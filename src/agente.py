@@ -1,4 +1,4 @@
-﻿import os
+import os
 from dotenv import load_dotenv
 from langchain.agents import create_agent
 from langchain.agents.middleware import (
@@ -14,7 +14,7 @@ from langgraph.types import Command
 from src.tools_clinica import (
     agendar_consulta,
     buscar_emergencias_proximas,
-    consultar_meu_perfil_clinica,
+    consultar_meu_perfil_clinica, consultar_meus_agendamentos,
     consultar_profissionais_e_horarios,
     consultar_protocolos_sus,
     enviar_lembrete_consulta,
@@ -30,15 +30,18 @@ REGRAS DE CONDUTA E SEGURANÇA CLÍNICA:
 2. EMERGÊNCIA: Se os protocolos apontarem sinais de gravidade/urgência (ex.: dor torácica aguda, falta de ar intensa, suspeita de AVC, febre alta persistente), NÃO tente agendar consulta ambulatorial. Acione `buscar_emergencias_proximas` (perguntando o bairro/cidade se ainda não souber) e oriente ida imediata à UPA 24h ou SAMU (192).
 3. AGENDAMENTO AMBULATORIAL: Se o caso não for emergência, indique a especialidade adequada e pergunte se o paciente deseja ver horários disponíveis. Antes de chamar `agendar_consulta`:
   - Consulte `consultar_profissionais_e_horarios` para obter o `profissional_id` (UUID) real e os horários livres;
-  - Se os dados do paciente (`paciente_id` UUID e `email_contato`) não estiverem na sessão, chame `consultar_meu_perfil_clinica` para obtê-los automaticamente (ou peça ao paciente caso a consulta retorne erro).
+  - Se os dados do paciente (`paciente_id` UUID e `email_contato`) não estiverem na sessão, chame `consultar_meu_perfil_clinica, consultar_meus_agendamentos` para obtê-los automaticamente (ou peça ao paciente caso a consulta retorne erro).
 4. TRANSPARÊNCIA E FIDELIDADE: Chame `consultar_protocolos_sus` no máximo 1 ou 2 vezes por dúvida. Se a base do SUS não retornar protocolo específico para o sintoma, NÃO repita chamadas em loop: oriente o paciente com acolhimento clínico seguro, indique a especialidade mais adequada da clínica (ex.: Otorrinolaringologia, Clínica Geral, Fonoaudiologia, Cardiologia) e pergunte se deseja ver horários disponíveis. Nunca invente horários, UUIDs ou condutas médicas.
 5. FORMATAÇÃO NO CHAT: Nunca use tabelas Markdown (|...|), pois o chat é estreito. Apresente horários em lista numerada curta (ex.: "1. Segunda-feira, 07/12/2026 às 09:00"). Nunca sugira datas anteriores à data atual do sistema.
+
+Antes de chamar remarcar_ou_cancelar_consulta, se nao souber o agendamento_id, chame consultar_meus_agendamentos para localizar a consulta correspondente pela data/hora ou especialidade.
+Todos os profissionais ativos da clínica atendem tanto presencial quanto teleconsulta; nunca diga que um profissional é apenas presencial nem invente lista de espera ou especialidades inexistentes. Nunca exiba IDs ou UUIDs longos para o paciente na resposta; ao listar consultas, mostre sempre o número da opção, o nome do profissional, a especialidade, a data/hora e a modalidade.
 """
 
 FERRAMENTAS_ORIENTA_SAUDE = [
     consultar_protocolos_sus,
     buscar_emergencias_proximas,
-    consultar_meu_perfil_clinica,
+    consultar_meu_perfil_clinica, consultar_meus_agendamentos,
     consultar_profissionais_e_horarios,
     agendar_consulta,
     remarcar_ou_cancelar_consulta,

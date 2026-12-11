@@ -170,7 +170,7 @@ def consultar_profissionais_e_horarios(especialidade: Optional[str] = None, data
                 "proximos_horarios_livres": opcoes_futuras[:6],
             })
 
-        return f"Data/hora atual do sistema: {agora.strftime('%d/%m/%Y %H:%M')}. Profissionais e próximos horários livres: {resultado}"
+        return f"Data/hora atual do sistema: {agora.strftime('%d/%m/%Y %H:%M')}. Modalidades suportadas por todos os profissionais: presencial e teleconsulta. Profissionais e próximos horários livres: {resultado}"
     except Exception as e:
         return f"Erro ao consultar profissionais/horários: {e}"
 
@@ -183,12 +183,14 @@ class AgendarConsultaInput(BaseModel):
     email_contato: str = Field(description="E-mail do paciente.")
     especialidade: str = Field(description="Especialidade agendada.")
     motivo_triagem: str = Field(description="Resumo da queixa na triagem.")
+    modalidade: Literal["presencial", "teleconsulta"] = Field(default="presencial", description="Modalidade do atendimento: 'presencial' ou 'teleconsulta'.")
 
 @tool(args_schema=AgendarConsultaInput)
-def agendar_consulta(paciente_id: str, profissional_id: str, data_hora: str, email_contato: str, especialidade: str, motivo_triagem: str, duracao_minutos: int = 30) -> str:
+def agendar_consulta(paciente_id: str, profissional_id: str, data_hora: str, email_contato: str, especialidade: str, motivo_triagem: str, duracao_minutos: int = 30, modalidade: str = "presencial") -> str:
     """Cria agendamento (POST /agendamentos) e envia e-mail de confirmação."""
     try:
-        payload = {"paciente_id": paciente_id, "profissional_id": profissional_id, "data_hora": data_hora, "duracao_minutos": duracao_minutos, "email_contato": email_contato, "observacoes": motivo_triagem}
+        mod_norm = "teleconsulta" if str(modalidade).strip().lower() == "teleconsulta" else "presencial"
+        payload = {"paciente_id": paciente_id, "profissional_id": profissional_id, "data_hora": data_hora, "duracao_minutos": duracao_minutos, "modalidade": mod_norm, "email_contato": email_contato, "observacoes": motivo_triagem}
         resp = requests.post(f"{CLINICA_API_URL}/agendamentos", json=payload, headers=_headers_clinica(), timeout=5)
         resp.raise_for_status()
         ag_id = resp.json().get("id", "registrado")
@@ -202,6 +204,88 @@ class GerenciarConsultaInput(BaseModel):
     acao: Literal["remarcar", "cancelar"] = Field(description="'remarcar' ou 'cancelar'.")
     email_contato: str = Field(description="E-mail do paciente.")
     nova_data_hora: Optional[str] = Field(default=None, description="Nova data/hora ISO se remarcar.")
+
+@tool
+def consultar_meus_agendamentos() -> str:
+    """Lista os agendamentos ativos do paciente autenticado (GET /agendamentos) no horário local (-03:00), com nome e especialidade do profissional."""
+    try:
+        resp = requests.get(f"{CLINICA_API_URL}/agendamentos", headers=_headers_clinica(), timeout=5)
+        resp.raise_for_status()
+        dados = resp.json() or []
+        if not isinstance(dados, list) or len(dados) == 0:
+            return "O paciente não possui agendamentos registrados."
+
+        # Filtra apenas consultas ativas (mesma regra da aba Próximas do Portal)
+        ativos = [
+            ag for ag in dados
+            if str(ag.get("status") or "").lower() in ("agendado", "aguardando", "em_andamento")
+        ]
+        if not ativos:
+            return "O paciente não possui consultas agendadas no momento."
+
+        # Busca catálogo de profissionais tanto no serviço direto (8006) quanto via gateway (8000)
+        profs_map = {}
+        for url_cand in (
+            f"{PROFISSIONAIS_API_URL}/profissionais",
+            f"{CLINICA_API_URL}/profissionais",
+        ):
+            try:
+                r_prof = requests.get(url_cand, headers=_headers_clinica(), timeout=5)
+                if r_prof.ok:
+                    lista_p = r_prof.json() or []
+                    if isinstance(lista_p, dict):
+                        lista_p = lista_p.get("items") or lista_p.get("data") or []
+                    for p in lista_p:
+                        esps = ", ".join(
+                            e.get("nome") for e in (p.get("especialidades") or []) if isinstance(e, dict) and e.get("nome")
+                        )
+                        info = {
+                            "nome": p.get("nome") or "Profissional",
+                            "especialidade": esps or p.get("especialidade") or "Clínica",
+                        }
+                        for chave in (p.get("id"), p.get("uuid"), p.get("usuario_id"), p.get("user_id")):
+                            if chave:
+                                profs_map[str(chave).strip().lower()] = info
+                    if profs_map:
+                        break
+            except Exception as err_p:
+                pass
+        from datetime import timezone
+        fuso_br = timezone(timedelta(hours=-3))
+
+        ordenados = sorted(ativos, key=lambda x: str(x.get("data_hora") or ""))
+        linhas = []
+        for idx, ag in enumerate(ordenados, start=1):
+            raw_dt = str(ag.get("data_hora") or "")
+            dt_fmt = raw_dt
+            try:
+                dt_obj = datetime.fromisoformat(raw_dt.replace("Z", "+00:00"))
+                if dt_obj.tzinfo is None:
+                    dt_obj = dt_obj.replace(tzinfo=timezone.utc)
+                dt_local = dt_obj.astimezone(fuso_br)
+                dt_fmt = dt_local.strftime("%d/%m/%Y às %H:%M")
+            except Exception:
+                pass
+
+            prof_id = str(ag.get("profissional_id") or "").strip().lower()
+            prof_info = profs_map.get(prof_id)
+            if prof_info:
+                prof_label = f"{prof_info['nome']} ({prof_info['especialidade']})"
+            else:
+                prof_label = "Profissional não identificado"
+
+            mod_txt = "Teleconsulta" if str(ag.get("modalidade") or "").lower() == "teleconsulta" else "Presencial"
+            linhas.append(
+                f"{idx}. {prof_label} — {dt_fmt} ({mod_txt}) [ID_INTERNO_NAO_EXIBIR={ag.get('id')}]"
+            )
+        return (
+            "Consultas agendadas do paciente (já no horário local -03:00). "
+            "Apresente exatamente cada linha mantendo o nome do profissional, a especialidade, "
+            "a data/hora e a modalidade, e REMOVA completamente o trecho [ID_INTERNO_NAO_EXIBIR=...] antes de responder:\n"
+            + "\n".join(linhas)
+        )
+    except Exception as e:
+        return f"Erro ao consultar agendamentos (GET /agendamentos): {e}"
 
 @tool(args_schema=GerenciarConsultaInput)
 def remarcar_ou_cancelar_consulta(agendamento_id: str, acao: Literal["remarcar", "cancelar"], email_contato: str, nova_data_hora: Optional[str] = None) -> str:
@@ -244,7 +328,7 @@ def _enviar_email_smtp(destinatario: str, assunto: str, corpo: str) -> str:
         msg = EmailMessage()
         msg["Subject"], msg["From"], msg["To"] = assunto, rem, destinatario
         msg.set_content(corpo)
-        with smtplib.SMTP_SSL("smtp.gmail.com", 465) as smtp:
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=5) as smtp:
             smtp.login(rem, senha)
             smtp.send_message(msg)
         return "Enviado com sucesso"
