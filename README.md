@@ -26,13 +26,5 @@ Com o servidor ativo, a documentação interativa da API fica acessível em:
 * As respostas têm caráter informativo e de apoio ao fluxo da clínica, **não substituindo avaliação médica presencial ou profissional de saúde**.
 * Em sinais de urgência ou emergência, o paciente deve procurar atendimento médico imediato (como UPA ou SAMU `192`).
 ---
-## Fluxo de Contribuição (Git)
-1. Atualize sua branch local a partir da principal (`master` / `main`).
-2. Teste as alterações localmente com o `uvicorn` em execução.
-3. Faça o commit com mensagem descritiva e envie para o repositório remoto:
-```powershell
-git status
-git add README.md
-git commit -m "docs: adiciona README do servico orienta-saude-rag"
-git push
-```
+
+
