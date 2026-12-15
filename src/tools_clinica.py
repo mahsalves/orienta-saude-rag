@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+﻿from datetime import datetime, timedelta, timezone
 import os
 import smtplib
 from contextvars import ContextVar
@@ -13,6 +13,7 @@ CLINICA_API_URL = os.getenv("CLINICA_API_URL", "http://localhost:8000").rstrip("
 PROFISSIONAIS_API_URL = os.getenv("PROFISSIONAIS_API_URL", "http://localhost:8006").rstrip("/")
 token_sessao_atual: ContextVar[str] = ContextVar("token_sessao_atual", default="")
 
+
 def _headers_clinica() -> dict:
     headers = {"Content-Type": "application/json"}
     token = token_sessao_atual.get() or os.getenv("CLINICA_API_TOKEN", "")
@@ -20,8 +21,10 @@ def _headers_clinica() -> dict:
         headers["Authorization"] = f"Bearer {token}"
     return headers
 
+
 class ProtocoloSUSInput(BaseModel):
     queixa_clinica: str = Field(description="Relato dos sintomas do paciente para buscar nos protocolos do SUS.")
+
 
 @tool(args_schema=ProtocoloSUSInput)
 def consultar_protocolos_sus(queixa_clinica: str) -> str:
@@ -38,8 +41,10 @@ def consultar_protocolos_sus(queixa_clinica: str) -> str:
     except Exception as e:
         return f"Erro ao consultar protocolos do SUS: {e}"
 
+
 class EmergenciaInput(BaseModel):
     localizacao: str = Field(description="Bairro ou cidade do paciente (ex: 'Paulista', 'Olinda', 'Recife').")
+
 
 @tool(args_schema=EmergenciaInput)
 def buscar_emergencias_proximas(localizacao: str) -> str:
@@ -56,6 +61,7 @@ def buscar_emergencias_proximas(localizacao: str) -> str:
             return f"Unidades de emergência próximas a {localizacao}: {info}. Em risco grave, ligue SAMU (192)."
     return f"Procure a UPA 24h mais próxima de {localizacao} ou ligue imediatamente para o SAMU (192)."
 
+
 @tool
 def consultar_meu_perfil_clinica() -> str:
     """Consulta os dados cadastrais (UUID, nome, e-mail) do usuário autenticado (GET /auth/me)."""
@@ -66,9 +72,11 @@ def consultar_meu_perfil_clinica() -> str:
     except Exception as e:
         return f"Erro ao consultar perfil (GET /auth/me): {e}"
 
+
 class ProfissionaisDisponibilidadeInput(BaseModel):
     especialidade: Optional[str] = Field(default=None, description="Especialidade desejada.")
     data: Optional[str] = Field(default=None, description="Data no formato YYYY-MM-DD (opcional).")
+
 
 @tool(args_schema=ProfissionaisDisponibilidadeInput)
 def consultar_profissionais_e_horarios(especialidade: Optional[str] = None, data: Optional[str] = None) -> str:
@@ -115,7 +123,7 @@ def consultar_profissionais_e_horarios(especialidade: Optional[str] = None, data
             ocupados_raw = r_ocup.json() if r_ocup.ok else []
             ocupados_iso = {str(item.get("data_hora", ""))[:16] for item in ocupados_raw if isinstance(item, dict)}
 
-            opcoes_futuras = []
+            slots_candidatos = []
             for d in disps:
                 if d.get("ativo") is False:
                     continue
@@ -150,7 +158,7 @@ def consultar_profissionais_e_horarios(especialidade: Optional[str] = None, data
                             slot_iso = t_atual.strftime("%Y-%m-%dT%H:%M")
                             if slot_iso not in ocupados_iso:
                                 wd_nome = list(dias_map.values())[t_atual.weekday()][1]
-                                opcoes_futuras.append({
+                                slots_candidatos.append({
                                     "data_br": t_atual.strftime("%d/%m/%Y"),
                                     "dia_semana": wd_nome,
                                     "hora": t_atual.strftime("%H:%M"),
@@ -158,16 +166,14 @@ def consultar_profissionais_e_horarios(especialidade: Optional[str] = None, data
                                     "duracao_minutos": duracao,
                                 })
                         t_atual += timedelta(minutes=duracao)
-                        if len(opcoes_futuras) >= 6:
-                            break
-                if len(opcoes_futuras) >= 6:
-                    break
+
+            slots_ordenados = sorted(slots_candidatos, key=lambda s: s["data_hora_iso"])
 
             resultado.append({
                 "profissional_id": pid,
                 "nome": p.get("nome"),
                 "especialidades": [e.get("nome") for e in (p.get("especialidades") or [])],
-                "proximos_horarios_livres": opcoes_futuras[:6],
+                "proximos_horarios_livres": slots_ordenados[:6],
             })
 
         return f"Data/hora atual do sistema: {agora.strftime('%d/%m/%Y %H:%M')}. Modalidades suportadas por todos os profissionais: presencial e teleconsulta. Profissionais e próximos horários livres: {resultado}"
@@ -185,6 +191,7 @@ class AgendarConsultaInput(BaseModel):
     motivo_triagem: str = Field(description="Resumo da queixa na triagem.")
     modalidade: Literal["presencial", "teleconsulta"] = Field(default="presencial", description="Modalidade do atendimento: 'presencial' ou 'teleconsulta'.")
 
+
 @tool(args_schema=AgendarConsultaInput)
 def agendar_consulta(paciente_id: str, profissional_id: str, data_hora: str, email_contato: str, especialidade: str, motivo_triagem: str, duracao_minutos: int = 30, modalidade: str = "presencial") -> str:
     """Cria agendamento (POST /agendamentos) e envia e-mail de confirmação."""
@@ -199,14 +206,17 @@ def agendar_consulta(paciente_id: str, profissional_id: str, data_hora: str, ema
     except Exception as e:
         return f"Erro ao agendar: {e}"
 
+
 class GerenciarConsultaInput(BaseModel):
     agendamento_id: str = Field(description="UUID ou ID do agendamento.")
     acao: Literal["remarcar", "cancelar"] = Field(description="'remarcar' ou 'cancelar'.")
     email_contato: str = Field(description="E-mail do paciente.")
     nova_data_hora: Optional[str] = Field(default=None, description="Nova data/hora ISO se remarcar.")
 
+
 class ConsultarAgendamentosInput(BaseModel):
     apenas_ativos: bool = Field(default=True, description="Se verdadeiro, lista apenas agendamentos ativos.")
+
 
 @tool(args_schema=ConsultarAgendamentosInput)
 def consultar_meus_agendamentos(apenas_ativos: bool = True) -> str:
@@ -270,9 +280,9 @@ def consultar_meus_agendamentos(apenas_ativos: bool = True) -> str:
                         }
                         profs_map.setdefault("30608c51-708f-4caf-af24-3b07e0975152", paula_info)
                         break
-            except Exception as err_p:
+            except Exception:
                 pass
-        from datetime import timezone
+
         fuso_br = timezone(timedelta(hours=-3))
 
         ordenados = sorted(ativos, key=lambda x: str(x.get("data_hora") or ""))
@@ -327,6 +337,7 @@ def consultar_meus_agendamentos(apenas_ativos: bool = True) -> str:
     except Exception as e:
         return f"Erro ao consultar agendamentos (GET /agendamentos): {e}"
 
+
 @tool(args_schema=GerenciarConsultaInput)
 def remarcar_ou_cancelar_consulta(agendamento_id: str, acao: Literal["remarcar", "cancelar"], email_contato: str, nova_data_hora: Optional[str] = None) -> str:
     """Remarca (PATCH /agendamentos/{id}/remarcar) ou cancela consulta e notifica por e-mail."""
@@ -348,17 +359,20 @@ def remarcar_ou_cancelar_consulta(agendamento_id: str, acao: Literal["remarcar",
     except Exception as e:
         return f"Erro ao {acao}: {e}"
 
+
 class LembreteEmailInput(BaseModel):
     email_contato: str = Field(description="E-mail do paciente.")
     agendamento_id: str = Field(description="ID/UUID do agendamento.")
     especialidade: str = Field(description="Especialidade.")
     data_hora: str = Field(description="Data e hora.")
 
+
 @tool(args_schema=LembreteEmailInput)
 def enviar_lembrete_consulta(email_contato: str, agendamento_id: str, especialidade: str, data_hora: str) -> str:
     """Envia e-mail de lembrete de consulta agendada."""
     st = _enviar_email_smtp(email_contato, f"Lembrete (#{agendamento_id}) - {especialidade}", f"Lembrete: consulta de {especialidade} em {data_hora}.")
     return f"Lembrete {agendamento_id}: {st}"
+
 
 def _enviar_email_smtp(destinatario: str, assunto: str, corpo: str) -> str:
     rem, senha = os.getenv("SMTP_EMAIL"), os.getenv("SMTP_PASSWORD")
